@@ -796,23 +796,161 @@ export function LightboxModal({
               />
             </>
           ) : (
-            /* トップツールバー（通常プレビュー） */
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700/80 bg-slate-900 px-4 py-2.5">
-              <div className="flex items-center gap-3">
-                <h2 id={titleId} className="text-xs font-semibold text-slate-200 sm:text-sm">
-                  プレビュー ({currentIndex + 1} / {clips.length})
-                </h2>
-                <span className="rounded bg-slate-800 px-2 py-0.5 text-xs text-slate-300 ring-1 ring-slate-700">
-                  {clip.width} × {clip.height} px
-                </span>
-                <span className="hidden text-[11px] text-slate-400 md:inline">
-                  Ctrl+C / ⌘C でコピー · Ctrl+P / ⌘P で印刷 · E で編集 · ← → キーで移動
-                </span>
+            /* トップツールバー（通常プレビュー: 2段構成） */
+            <div className="border-b border-slate-700/80 bg-slate-900">
+              {/* 1段目: タイトル・解像度 ＋ 閉じるボタン（常に右上固定） */}
+              <div className="flex items-center justify-between gap-3 border-b border-slate-800/80 px-4 py-2">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <h2 id={titleId} className="truncate text-xs font-semibold text-slate-200 sm:text-sm">
+                    プレビュー ({currentIndex + 1} / {clips.length})
+                  </h2>
+                  <span className="shrink-0 rounded bg-slate-800 px-2 py-0.5 text-xs text-slate-300 ring-1 ring-slate-700 tabular-nums">
+                    {clip.width} × {clip.height} px
+                  </span>
+                </div>
+
+                {/* 閉じるボタン（右上固定） */}
+                <button
+                  type="button"
+                  onClick={onClose}
+                  title="プレビューを閉じる (Esc)"
+                  aria-label="プレビューを閉じる"
+                  className="shrink-0 rounded-lg border border-slate-700/80 bg-slate-800/90 p-1.5 text-slate-300 transition hover:bg-slate-700 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
-                {/* ズームコントロール */}
-                <div className="flex items-center rounded-lg border border-slate-700/80 bg-slate-800/90 p-0.5">
+              {/* 2段目: 機能グループ別アクション（左） ＋ ズームコントロール（右） */}
+              <div className="flex min-h-[46px] flex-wrap items-center justify-between gap-2 bg-slate-900/75 px-4 py-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {/* 主アクション群: コピー・編集・OCR */}
+                  <button
+                    type="button"
+                    onClick={handleCopy}
+                    title="画像をPNGとしてコピー (Ctrl+C / ⌘C)"
+                    className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400"
+                  >
+                    <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>PNGコピー</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={enterEditMode}
+                    disabled={!fullImageUrl}
+                    title="クイック編集モード (E)"
+                    className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-800/90 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-indigo-500/50 hover:bg-slate-700 hover:text-white disabled:pointer-events-none disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400"
+                  >
+                    <Pencil className="h-3.5 w-3.5 text-indigo-400" aria-hidden="true" />
+                    <span>編集</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsOcrPanelOpen((v) => !v)}
+                    aria-pressed={isOcrPanelOpen}
+                    title={
+                      clip.ocrText?.trim()
+                        ? '抽出テキストパネルを開閉'
+                        : '画像から文字を抽出 (OCR)'
+                    }
+                    className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400 ${
+                      isOcrPanelOpen
+                        ? 'border-indigo-500/50 bg-indigo-500/20 text-indigo-200'
+                        : 'border-slate-700/80 bg-slate-800/90 text-slate-300 hover:bg-slate-700 hover:text-white'
+                    }`}
+                  >
+                    {isOcrRunning ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" aria-hidden="true" />
+                    ) : (
+                      <ScanText className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    <span>{clip.ocrText?.trim() ? '抽出テキスト' : '文字抽出'}</span>
+                  </button>
+
+                  <div
+                    className="mx-0.5 hidden h-5 w-px bg-slate-700/80 sm:block"
+                    aria-hidden="true"
+                  />
+
+                  {/* 出力系群: 保存・印刷 */}
+                  <button
+                    type="button"
+                    onClick={handleDownload}
+                    title="画像をダウンロード"
+                    aria-label="画像をダウンロード"
+                    className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-800/90 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="hidden sm:inline">保存</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handlePrint()}
+                    disabled={isPrinting}
+                    title="印刷 / PDF保存 (Ctrl+P / ⌘P)"
+                    aria-label="印刷またはPDFとして保存"
+                    className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-800/90 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700 hover:text-white disabled:cursor-wait disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400"
+                  >
+                    {isPrinting ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    <span className="hidden sm:inline">印刷</span>
+                  </button>
+
+                  <div
+                    className="mx-0.5 hidden h-5 w-px bg-slate-700/80 sm:block"
+                    aria-hidden="true"
+                  />
+
+                  {/* 管理系群: ピン留め・削除 */}
+                  <button
+                    type="button"
+                    onClick={() => void onTogglePin(clip)}
+                    title={clip.isPinned ? 'ピン留めを解除' : 'ピン留め（自動削除除外）'}
+                    aria-label={clip.isPinned ? 'ピン留めを解除' : 'ピン留め'}
+                    aria-pressed={clip.isPinned}
+                    className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400 ${
+                      clip.isPinned
+                        ? 'border-amber-500/40 bg-amber-500/20 text-amber-300'
+                        : 'border-slate-700/80 bg-slate-800/90 text-slate-300 hover:bg-slate-700 hover:text-white'
+                    }`}
+                  >
+                    <Pin className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="hidden sm:inline">{clip.isPinned ? 'ピン済' : 'ピン'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const nextClip =
+                        hasNext
+                          ? clips[currentIndex + 1]
+                          : hasPrev
+                          ? clips[currentIndex - 1]
+                          : null;
+                      await onDelete(clip.id);
+                      if (nextClip) {
+                        onSelectClip(nextClip);
+                      } else {
+                        onClose();
+                      }
+                    }}
+                    title="この画像を削除"
+                    aria-label="この画像を削除"
+                    className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-800/90 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-rose-500/40 hover:bg-rose-950/60 hover:text-rose-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="hidden sm:inline">削除</span>
+                  </button>
+                </div>
+
+                {/* ズームコントロール（右端） */}
+                <div className="flex min-h-[34px] items-center rounded-lg border border-slate-700/80 bg-slate-800/85 p-0.5">
                   <button
                     type="button"
                     onClick={() =>
@@ -820,11 +958,11 @@ export function LightboxModal({
                     }
                     title="縮小"
                     aria-label="縮小"
-                    className="rounded p-1 text-slate-300 hover:bg-slate-700 hover:text-white"
+                    className="min-h-6 min-w-6 rounded p-1 text-slate-300 hover:bg-slate-700 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400"
                   >
-                    <ZoomOut className="h-3.5 w-3.5" />
+                    <ZoomOut className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
-                  <span className="min-w-[46px] text-center text-xs font-medium text-slate-300">
+                  <span className="min-w-[44px] text-center text-xs font-medium text-slate-300 tabular-nums">
                     {Math.round(zoom * 100)}%
                   </span>
                   <button
@@ -834,137 +972,20 @@ export function LightboxModal({
                     }
                     title="拡大"
                     aria-label="拡大"
-                    className="rounded p-1 text-slate-300 hover:bg-slate-700 hover:text-white"
+                    className="min-h-6 min-w-6 rounded p-1 text-slate-300 hover:bg-slate-700 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400"
                   >
-                    <ZoomIn className="h-3.5 w-3.5" />
+                    <ZoomIn className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                   <button
                     type="button"
                     onClick={() => setZoom(1)}
                     title="100%にリセット"
                     aria-label="100%にリセット"
-                    className="rounded p-1 text-slate-400 hover:bg-slate-700 hover:text-white"
+                    className="min-h-6 min-w-6 rounded p-1 text-slate-400 hover:bg-slate-700 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400"
                   >
-                    <RotateCcw className="h-3.5 w-3.5" />
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 </div>
-
-                {/* クイック編集ボタン */}
-                <button
-                  type="button"
-                  onClick={enterEditMode}
-                  disabled={!fullImageUrl}
-                  title="クイック編集モード (E)"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-800/90 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-indigo-500/50 hover:bg-slate-700 hover:text-white disabled:pointer-events-none disabled:opacity-40"
-                >
-                  <Pencil className="h-3.5 w-3.5 text-indigo-400" />
-                  <span>編集</span>
-                </button>
-
-                {/* OCRテキストパネル切り替えボタン */}
-                <button
-                  type="button"
-                  onClick={() => setIsOcrPanelOpen((v) => !v)}
-                  aria-pressed={isOcrPanelOpen}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-                    isOcrPanelOpen
-                      ? 'border-indigo-500/50 bg-indigo-500/20 text-indigo-200'
-                      : 'border-slate-700/80 bg-slate-800/90 text-slate-300 hover:bg-slate-700 hover:text-white'
-                  }`}
-                >
-                  {isOcrRunning ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-400" />
-                  ) : (
-                    <ScanText className="h-3.5 w-3.5" />
-                  )}
-                  <span>{clip.ocrText?.trim() ? '抽出テキスト' : '文字抽出'}</span>
-                </button>
-
-                {/* コピーボタン */}
-                <button
-                  type="button"
-                  onClick={handleCopy}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-500"
-                >
-                  <Copy className="h-3.5 w-3.5" />
-                  <span>PNGコピー</span>
-                </button>
-
-                {/* ピン留め */}
-                <button
-                  type="button"
-                  onClick={() => void onTogglePin(clip)}
-                  title={clip.isPinned ? 'ピン留め解除' : 'ピン留め'}
-                  aria-label={clip.isPinned ? 'ピン留め解除' : 'ピン留め'}
-                  className={`rounded-lg border p-1.5 transition ${
-                    clip.isPinned
-                      ? 'border-amber-500/40 bg-amber-500/20 text-amber-300'
-                      : 'border-slate-700/80 bg-slate-800/90 text-slate-300 hover:bg-slate-700'
-                  }`}
-                >
-                  <Pin className="h-4 w-4" />
-                </button>
-
-                {/* ダウンロード */}
-                <button
-                  type="button"
-                  onClick={handleDownload}
-                  title="ダウンロード"
-                  aria-label="ダウンロード"
-                  className="rounded-lg border border-slate-700/80 bg-slate-800/90 p-1.5 text-slate-300 transition hover:bg-slate-700 hover:text-white"
-                >
-                  <Download className="h-4 w-4" />
-                </button>
-
-                {/* 印刷 / PDF保存 */}
-                <button
-                  type="button"
-                  onClick={() => void handlePrint()}
-                  disabled={isPrinting}
-                  title="印刷 / PDF保存 (Ctrl+P / ⌘P)"
-                  aria-label="印刷またはPDFとして保存"
-                  className="rounded-lg border border-slate-700/80 bg-slate-800/90 p-1.5 text-slate-300 transition hover:bg-slate-700 hover:text-white disabled:cursor-wait disabled:opacity-50"
-                >
-                  {isPrinting ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Printer className="h-4 w-4" />
-                  )}
-                </button>
-
-                {/* 削除 */}
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const nextClip =
-                      hasNext
-                        ? clips[currentIndex + 1]
-                        : hasPrev
-                        ? clips[currentIndex - 1]
-                        : null;
-                    await onDelete(clip.id);
-                    if (nextClip) {
-                      onSelectClip(nextClip);
-                    } else {
-                      onClose();
-                    }
-                  }}
-                  title="この画像を削除"
-                  aria-label="この画像を削除"
-                  className="rounded-lg border border-slate-700/80 bg-slate-800/90 p-1.5 text-slate-300 transition hover:border-rose-500/40 hover:bg-rose-950/60 hover:text-rose-300"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
-
-                {/* 閉じるボタン */}
-                <button
-                  type="button"
-                  onClick={onClose}
-                  aria-label="プレビューを閉じる"
-                  className="ml-1 rounded-lg border border-slate-700/80 bg-slate-800/90 p-1.5 text-slate-300 transition hover:bg-slate-700 hover:text-white"
-                >
-                  <X className="h-4 w-4" />
-                </button>
               </div>
             </div>
           )}
@@ -1006,6 +1027,7 @@ export function LightboxModal({
                   <button
                     type="button"
                     onClick={() => onSelectClip(clips[currentIndex - 1])}
+                    title="前の画像 (←)"
                     aria-label="前の画像"
                     className="absolute left-4 z-10 rounded-full border border-slate-700/80 bg-slate-900/90 p-2.5 text-slate-200 shadow-lg backdrop-blur-md transition hover:bg-slate-800 hover:text-white"
                   >
@@ -1031,6 +1053,7 @@ export function LightboxModal({
                   <button
                     type="button"
                     onClick={() => onSelectClip(clips[currentIndex + 1])}
+                    title="次の画像 (→)"
                     aria-label="次の画像"
                     className="absolute right-4 z-10 rounded-full border border-slate-700/80 bg-slate-900/90 p-2.5 text-slate-200 shadow-lg backdrop-blur-md transition hover:bg-slate-800 hover:text-white"
                   >
