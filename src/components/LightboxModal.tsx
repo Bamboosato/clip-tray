@@ -10,6 +10,7 @@ import {
   Loader2,
   Pencil,
   Pin,
+  Printer,
   RotateCcw,
   ScanText,
   Trash2,
@@ -23,6 +24,7 @@ import {
   copyEditedImageToClipboard,
   renderEditedImageToBlob,
 } from '../utils/imageEditor';
+import { printClipImage } from '../utils/printClip';
 import { EditorToolbar } from './EditorToolbar';
 import { ImageEditorOverlay } from './ImageEditorOverlay';
 import type { ActiveOcrJob } from '../hooks/useOcrQueue';
@@ -108,6 +110,7 @@ export function LightboxModal({
   const [draftCrop, setDraftCrop] = useState<CropRect | null>(null);
   const [undoStack, setUndoStack] = useState<EditorHistorySnapshot[]>([]);
   const [isSaving, setIsSaving] = useState(false);
+  const [isPrinting, setIsPrinting] = useState(false);
   const [justCopiedEdited, setJustCopiedEdited] = useState(false);
   const [liveAnnouncement, setLiveAnnouncement] = useState('');
   const [loadedImageSize, setLoadedImageSize] = useState<{
@@ -116,6 +119,7 @@ export function LightboxModal({
   } | null>(null);
 
   const isEditingRef = useRef(isEditing);
+  const isPrintingRef = useRef(false);
   const loadedImageRef = useRef<HTMLImageElement | null>(null);
   const lastDrawToolRef = useRef<'rect' | 'ellipse' | 'arrow' | 'mosaic' | 'text'>('rect');
   const isTextInputActiveRef = useRef(false);
@@ -528,6 +532,21 @@ export function LightboxModal({
     }
   }, []);
 
+  const handlePrint = useCallback(async () => {
+    if (!clip || isEditing || isPrintingRef.current) return;
+    isPrintingRef.current = true;
+    setIsPrinting(true);
+    try {
+      await printClipImage(clip, { memo: memoDraft.trim() });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '印刷の準備に失敗しました';
+      onNotify(msg, 'error');
+    } finally {
+      isPrintingRef.current = false;
+      setIsPrinting(false);
+    }
+  }, [clip, isEditing, memoDraft, onNotify]);
+
   // キーボードナビゲーション・編集ショートカット
   useEffect(() => {
     if (!clip) return;
@@ -570,6 +589,18 @@ export function LightboxModal({
             handleConfirmCrop();
           }
         }
+        return;
+      }
+
+      if (
+        !isInputFocused &&
+        (e.ctrlKey || e.metaKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === 'p'
+      ) {
+        e.preventDefault();
+        void handlePrint();
         return;
       }
 
@@ -620,6 +651,7 @@ export function LightboxModal({
     enterEditMode,
     handleConfirmCrop,
     handleCopyEdited,
+    handlePrint,
     handleUndo,
     hasNext,
     hasPrev,
@@ -774,7 +806,7 @@ export function LightboxModal({
                   {clip.width} × {clip.height} px
                 </span>
                 <span className="hidden text-[11px] text-slate-400 md:inline">
-                  Ctrl+C / ⌘C でコピー · E で編集 · ← → キーで移動
+                  Ctrl+C / ⌘C でコピー · Ctrl+P / ⌘P で印刷 · E で編集 · ← → キーで移動
                 </span>
               </div>
 
@@ -882,6 +914,22 @@ export function LightboxModal({
                   className="rounded-lg border border-slate-700/80 bg-slate-800/90 p-1.5 text-slate-300 transition hover:bg-slate-700 hover:text-white"
                 >
                   <Download className="h-4 w-4" />
+                </button>
+
+                {/* 印刷 / PDF保存 */}
+                <button
+                  type="button"
+                  onClick={() => void handlePrint()}
+                  disabled={isPrinting}
+                  title="印刷 / PDF保存 (Ctrl+P / ⌘P)"
+                  aria-label="印刷またはPDFとして保存"
+                  className="rounded-lg border border-slate-700/80 bg-slate-800/90 p-1.5 text-slate-300 transition hover:bg-slate-700 hover:text-white disabled:cursor-wait disabled:opacity-50"
+                >
+                  {isPrinting ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Printer className="h-4 w-4" />
+                  )}
                 </button>
 
                 {/* 削除 */}
