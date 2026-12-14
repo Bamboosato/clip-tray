@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { HardDrive, Loader2, ShieldCheck } from 'lucide-react';
 import {
@@ -29,12 +29,28 @@ import { ToastContainer } from './components/Toast';
 import { PwaUpdatePrompt } from './components/PwaUpdatePrompt';
 import type { AppSettings, ClipItem, FilterTab, Group, ToastMessage } from './types';
 
+const MobileSenderView = lazy(() => import('./components/MobileSenderView'));
+const MobileReceiveModal = lazy(() => import('./components/MobileReceiveModal'));
+
 export default function App() {
+  const target = new URLSearchParams(window.location.search).get('sendTo');
+  if (target !== null) {
+    return (
+      <Suspense fallback={<p className="p-6">送信画面を準備中…</p>}>
+        <MobileSenderView target={target} />
+      </Suspense>
+    );
+  }
+  return <Dashboard />;
+}
+
+function Dashboard() {
   const { settings, updateSettings } = useSettings();
   const [activeTab, setActiveTab] = useState<FilterTab>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [previewClipId, setPreviewClipId] = useState<string | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isReceiving, setIsReceiving] = useState(false);
   const [groupToDelete, setGroupToDelete] = useState<Group | null>(null);
   const [isClearUnpinnedConfirmOpen, setIsClearUnpinnedConfirmOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -123,19 +139,14 @@ export default function App() {
     };
   }, [notify]);
 
-  // 画像取り込み処理（ペースト / D&D / ファイル選択共通）
+  // 「すべて」「ピン留め」や他のタブで削除されたグループでは先頭を使用。
+  const destination = groups.find((group) => group.id === activeTab) ?? groups[0];
+
+  // 画像取り込み処理（ペースト / D&D / ファイル選択 / スマホ受信共通）
   const handleAddFiles = useCallback(
-    async (files: File[]) => {
-      if (files.length === 0) return;
-
-      let targetGroupId = activeTab;
-      if (targetGroupId === 'all' || targetGroupId === 'pinned') {
-        const defaultGroup = groups[0] ?? (await ensureDefaultGroup());
-        targetGroupId = defaultGroup.id;
-      }
-
-      const targetGroupName =
-        groups.find((g) => g.id === targetGroupId)?.name ?? 'Inbox';
+    async (files: File[], signal?: AbortSignal) => {
+      if (files.length === 0) return false;
+      const target = destination ?? (await ensureDefaultGroup());
 
       const now = Date.now();
       const expiresAt =
@@ -149,7 +160,7 @@ export default function App() {
           const processed = await processIncomingImage(file, settings.maxImageDimension);
           const item: ClipItem = {
             id: crypto.randomUUID(),
-            groupId: targetGroupId,
+            groupId: target.id,
             imageBlob: processed.imageBlob,
             thumbnailBlob: processed.thumbnailBlob,
             mimeType: processed.mimeType,
@@ -162,29 +173,35 @@ export default function App() {
             createdAt: Date.now(),
             expiresAt,
           };
-          await db.clips.add(item);
+          if (signal?.aborted) return false;
+          await db.transaction('rw', db.groups, db.clips, async () => {
+            if (!(await db.groups.get(target.id))) throw new Error('保存先が削除されました');
+            signal?.throwIfAborted();
+            await db.clips.add(item);
+          });
           addedCount += 1;
 
           if (settings.autoOcr) {
             enqueueClip(item.id, { priority: 'normal', silent: true });
           }
         } catch (err) {
-          console.error(err);
-          notify('画像の読み込みまたは最適化に失敗しました', 'error');
+          if (signal?.aborted) return false;
+          if (!signal) console.error(err);
+          notify('画像の読み込み、最適化、または保存に失敗しました', 'error');
         }
       }
 
       if (addedCount > 0) {
         notify(
-          `「${targetGroupName}」に ${addedCount} 件の画像を保存しました`,
+          `「${target.name}」に ${addedCount} 件の画像を保存しました`,
           'success'
         );
       }
+      return addedCount === files.length;
     },
     [
-      activeTab,
+      destination,
       enqueueClip,
-      groups,
       notify,
       settings.autoOcr,
       settings.maxImageDimension,
@@ -420,6 +437,7 @@ export default function App() {
         gridSize={settings.gridSize}
         onGridSizeChange={(gridSize) => updateSettings({ gridSize })}
         onFilesSelected={(files) => void handleAddFiles(files)}
+        onOpenReceiver={() => setIsReceiving(true)}
         onOpenSettings={() => setIsSettingsOpen(true)}
         onClearUnpinned={() => setIsClearUnpinnedConfirmOpen(true)}
         unpinnedCountInView={unpinnedCountInView}
@@ -540,6 +558,16 @@ export default function App() {
         onOverwriteEdited={handleOverwriteEdited}
         onNotify={notify}
       />
+
+      {isReceiving && (
+        <Suspense fallback={<p role="status" className="fixed bottom-4 left-4">受信を準備中…</p>}>
+          <MobileReceiveModal
+            destination={destination?.name ?? 'Inbox'}
+            onSave={(file, signal) => handleAddFiles([file], signal)}
+            onClose={() => setIsReceiving(false)}
+          />
+        </Suspense>
+      )}
 
       {/* 設定モーダル */}
       <SettingsModal

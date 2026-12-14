@@ -299,7 +299,7 @@ export function SettingsModal({
 
           <div className="flex items-center justify-between text-[11px] text-slate-400">
             <span>保存枚数: 合計 {totalClipsCount} 枚（ピン留め {pinnedClipsCount} 枚）</span>
-            <span>完全ローカル保存（外部送信なし）</span>
+            <span>ローカル保存（クラウド同期なし）</span>
           </div>
         </section>
 

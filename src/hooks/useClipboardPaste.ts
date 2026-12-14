@@ -37,9 +37,16 @@ function isTextInputElement(target: EventTarget | null): boolean {
   return Boolean(target.closest('[contenteditable="true"], [contenteditable=""]'));
 }
 
-/**
- * window全体のpasteイベントを監視し、クリップボード内の画像ファイルを抽出してコールバックに渡す
- */
+export function clipboardImages(data: DataTransfer): File[] {
+  const files = Array.from(data.files).filter((file) => file.type.startsWith('image/'));
+  if (files.length) return files;
+  return Array.from(data.items)
+    .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+    .map((item) => item.getAsFile())
+    .filter((file): file is File => file !== null);
+}
+
+/** window全体のpasteイベントを監視し、クリップボード内の画像を取り込む。 */
 export function useClipboardPaste(onImagesPasted: (files: File[]) => void, enabled: boolean = true) {
   useEffect(() => {
     if (!enabled) return;
@@ -53,26 +60,7 @@ export function useClipboardPaste(onImagesPasted: (files: File[]) => void, enabl
       const clipboardData = event.clipboardData;
       if (!clipboardData) return;
 
-      const imageFiles: File[] = [];
-
-      if (clipboardData.items && clipboardData.items.length > 0) {
-        for (let i = 0; i < clipboardData.items.length; i++) {
-          const item = clipboardData.items[i];
-          if (item.kind === 'file' && item.type.startsWith('image/')) {
-            const file = item.getAsFile();
-            if (file) {
-              imageFiles.push(file);
-            }
-          }
-        }
-      } else if (clipboardData.files && clipboardData.files.length > 0) {
-        for (let i = 0; i < clipboardData.files.length; i++) {
-          const file = clipboardData.files[i];
-          if (file.type.startsWith('image/')) {
-            imageFiles.push(file);
-          }
-        }
-      }
+      const imageFiles = clipboardImages(clipboardData);
 
       if (imageFiles.length > 0) {
         event.preventDefault();
