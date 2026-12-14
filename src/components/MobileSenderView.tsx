@@ -129,11 +129,20 @@ export default function MobileSenderView({ target }: { target: string }) {
           <p className="text-sm text-slate-300">PCとの接続が切れました。続けて送る場合は再接続してください。</p>
         )}
         {reason === 'direct' && !finished && (
-          <div className="space-y-2 border-t border-slate-700 pt-3 text-sm leading-6 text-slate-300">
+          <div className="space-y-3 border-t border-slate-700 pt-3 text-sm leading-6 text-slate-300">
+            <dl className="space-y-3">
+              <div>
+                <dt className="font-semibold text-slate-100">モバイル回線（4G・5G）を使用中</dt>
+                <dd>PCのホットスポットか、PCと同じWi-Fiに接続してください。</dd>
+              </div>
+              <div>
+                <dt className="font-semibold text-slate-100">Wi-Fiを使用中</dt>
+                <dd>PCのホットスポットに接続するか、Wi-Fiをオフにしてモバイル回線をお試しください。通信料がかかる場合があります。</dd>
+              </div>
+            </dl>
             {/Android/i.test(navigator.userAgent) && (
-              <p>Androidでは「設定 → アプリ → Chrome（使用中のブラウザ）→ 権限 → 付近のデバイス」が許可されているか確認してください。</p>
+              <p>Androidでは「設定 → アプリ → 使用中のブラウザ（Chromeなど）→ 権限」に「付近のデバイス」があれば、許可されているか確認してください。</p>
             )}
-            <p>Wi-Fiで接続できない場合は、モバイル回線もお試しください。通信料がかかる場合があります。</p>
           </div>
         )}
         {error && !finished && !progress && reason !== 'unsupported' && (
