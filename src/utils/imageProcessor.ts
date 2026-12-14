@@ -80,53 +80,66 @@ export function canvasToBlob(
   });
 }
 
-/**
- * 取り込んだ画像File/Blobをリサイズ＆WebP最適化し、サムネイルも同時生成する
- */
+function resize(source: HTMLImageElement | HTMLCanvasElement, maxDimension: number) {
+  const width = source instanceof HTMLImageElement ? source.naturalWidth : source.width;
+  const height = source instanceof HTMLImageElement ? source.naturalHeight : source.height;
+  const dims = calculateDimensions(width, height, maxDimension);
+  const canvas = document.createElement('canvas');
+  canvas.width = dims.width;
+  canvas.height = dims.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D context の取得に失敗しました');
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(source, 0, 0, dims.width, dims.height);
+  return canvas;
+}
+
+/** 小さいファイルや変換できない画像は従来どおりPCで処理する。 */
+export async function prepareTransferImage(file: File, maxDimension?: number): Promise<File> {
+  if (!maxDimension || file.size < 256 * 1024) return file;
+  try {
+    const img = await loadImageFromBlob(file);
+    const canvas = resize(img, maxDimension);
+    const blob = await canvasToBlob(canvas, 'image/webp', WEBP_QUALITY);
+    if (blob.type === 'image/webp' && blob.size > 0 && blob.size < file.size) {
+      return new File([blob], 'image.webp', { type: blob.type });
+    }
+  } catch {
+    // スマホのデコーダーやCanvasが対応していない場合もPCで取り込める。
+  }
+  return file;
+}
+
+// 送信側のフラグやMIMEだけで受信データをそのまま保存しない。
+async function isWebP(blob: Blob) {
+  if (blob.type !== 'image/webp' || blob.size < 20) return false;
+  const header = new DataView(await blob.slice(0, 12).arrayBuffer());
+  return header.getUint32(0) === 0x52494646 && // RIFF
+    header.getUint32(4, true) === blob.size - 8 &&
+    header.getUint32(8) === 0x57454250; // WEBP
+}
+
 export async function processIncomingImage(
   sourceBlob: Blob,
-  maxImageDimension: number = 1920
+  maxImageDimension: number = 1920,
+  optimized = false
 ): Promise<ProcessedImageResult> {
   const img = await loadImageFromBlob(sourceBlob);
-  const naturalWidth = img.naturalWidth || img.width;
-  const naturalHeight = img.naturalHeight || img.height;
-
-  // 1. メイン画像の生成
-  const mainDims = calculateDimensions(naturalWidth, naturalHeight, maxImageDimension);
-  const mainCanvas = document.createElement('canvas');
-  mainCanvas.width = mainDims.width;
-  mainCanvas.height = mainDims.height;
-  const mainCtx = mainCanvas.getContext('2d');
-  if (!mainCtx) {
-    throw new Error('Canvas 2D context の取得に失敗しました');
-  }
-  mainCtx.imageSmoothingEnabled = true;
-  mainCtx.imageSmoothingQuality = 'high';
-  mainCtx.drawImage(img, 0, 0, mainDims.width, mainDims.height);
-
-  const imageBlob = await canvasToBlob(mainCanvas, 'image/webp', WEBP_QUALITY);
-
-  // 2. サムネイル画像の生成（長辺 400px 程度）
-  const thumbDims = calculateDimensions(mainDims.width, mainDims.height, THUMBNAIL_MAX_DIMENSION);
-  const thumbCanvas = document.createElement('canvas');
-  thumbCanvas.width = thumbDims.width;
-  thumbCanvas.height = thumbDims.height;
-  const thumbCtx = thumbCanvas.getContext('2d');
-  if (!thumbCtx) {
-    throw new Error('Thumbnail Canvas 2D context の取得に失敗しました');
-  }
-  thumbCtx.imageSmoothingEnabled = true;
-  thumbCtx.imageSmoothingQuality = 'medium';
-  thumbCtx.drawImage(mainCanvas, 0, 0, thumbDims.width, thumbDims.height);
-
-  const thumbnailBlob = await canvasToBlob(thumbCanvas, 'image/webp', 0.8);
+  const reuse = optimized && img.naturalWidth > 0 && img.naturalHeight > 0 &&
+    Math.max(img.naturalWidth, img.naturalHeight) <= maxImageDimension && await isWebP(sourceBlob);
+  const main = reuse ? img : resize(img, maxImageDimension);
+  const imageBlob = main instanceof HTMLCanvasElement
+    ? await canvasToBlob(main, 'image/webp', WEBP_QUALITY)
+    : sourceBlob.slice(0, sourceBlob.size, 'image/webp');
+  const thumbnailBlob = await canvasToBlob(resize(main, THUMBNAIL_MAX_DIMENSION), 'image/webp', 0.8);
 
   return {
     imageBlob,
     thumbnailBlob,
     mimeType: imageBlob.type || 'image/webp',
-    width: mainDims.width,
-    height: mainDims.height,
+    width: main.width,
+    height: main.height,
   };
 }
 

@@ -2,18 +2,20 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Folder, Loader2, Smartphone, X } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useTransferPeer } from '../hooks/useTransferPeer';
-import { receiveImages } from '../utils/p2pTransfer';
+import { endSession, receiveImages, sendSettings } from '../utils/p2pTransfer';
 
 interface Props {
   destination: string;
-  onSave: (file: File, signal: AbortSignal) => Promise<boolean>;
+  maxImageDimension: number;
+  onSave: (file: File, signal: AbortSignal, optimized: boolean) => Promise<boolean>;
   onClose: () => void;
 }
 
-export default function MobileReceiveModal({ destination, onSave, onClose }: Props) {
+export default function MobileReceiveModal({ destination, maxImageDimension, onSave, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const save = useRef(onSave);
   const [count, setCount] = useState(0);
+  const [closing, setClosing] = useState(false);
   const [status, setStatus] = useState<'ready' | 'receiving' | 'saved' | 'failed'>('ready');
   useEffect(() => { save.current = onSave; }, [onSave]);
   useEffect(() => {
@@ -25,8 +27,9 @@ export default function MobileReceiveModal({ destination, onSave, onClose }: Pro
   const { peerId, connection, error, retry } = useTransferPeer(null, (conn) => {
     setStatus('ready');
     setCount(0);
-    receiveImages(conn, () => setStatus('receiving'), async (file, signal) => {
-      const ok = await save.current(file, signal).catch(() => false);
+    sendSettings(conn, maxImageDimension);
+    receiveImages(conn, () => setStatus('receiving'), async (file, signal, optimized) => {
+      const ok = await save.current(file, signal, optimized).catch(() => false);
       if (!signal.aborted) {
         if (ok) setCount((n) => n + 1);
         setStatus(ok ? 'saved' : 'failed');
@@ -34,6 +37,14 @@ export default function MobileReceiveModal({ destination, onSave, onClose }: Pro
       return ok;
     });
   });
+  async function close() {
+    if (closing) return;
+    setClosing(true);
+    if (connection?.open && status !== 'receiving' && connection.metadata?.clipTrayVersion === 2) {
+      await endSession(connection);
+    }
+    onClose();
+  }
   const url = `${window.location.origin}${window.location.pathname}?sendTo=${peerId}`;
   const label = {
     ready: '接続済み・送信待機中',
@@ -48,14 +59,14 @@ export default function MobileReceiveModal({ destination, onSave, onClose }: Pro
     <dialog
       ref={dialog}
       aria-labelledby="receive-title"
-      onCancel={onClose}
+      onCancel={(event) => { event.preventDefault(); void close(); }}
       className="m-auto max-h-[92dvh] w-[min(92vw,26rem)] overflow-y-auto rounded-2xl border border-slate-800 bg-slate-900 text-slate-100 shadow-2xl"
     >
       <div className="sticky top-0 flex items-center justify-between border-b border-slate-800 bg-slate-900 px-5 py-3">
         <h2 id="receive-title" className="flex items-center gap-2 font-bold">
           <Smartphone className="size-5 text-indigo-300" />スマホから受信
         </h2>
-        <button type="button" onClick={onClose} aria-label="受信を終了して閉じる"
+        <button type="button" onClick={close} disabled={closing} aria-label="受信を終了して閉じる"
           className="rounded-lg p-2 text-slate-400 hover:bg-slate-800 hover:text-white">
           <X className="size-5" />
         </button>
@@ -66,7 +77,7 @@ export default function MobileReceiveModal({ destination, onSave, onClose }: Pro
           <span className="break-all">保存先　<strong>{destination}</strong></span>
         </p>
         <div role="status" className="flex flex-col items-center gap-4">
-          {error ? (
+          {closing ? <p>接続を終了しています…</p> : error ? (
             <>
               <p className="text-rose-300">{error}</p>
               <button onClick={retry} className="rounded-lg bg-indigo-600 px-5 py-3 font-bold">再接続</button>

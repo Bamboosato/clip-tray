@@ -144,7 +144,7 @@ function Dashboard() {
 
   // 画像取り込み処理（ペースト / D&D / ファイル選択 / スマホ受信共通）
   const handleAddFiles = useCallback(
-    async (files: File[], signal?: AbortSignal) => {
+    async (files: File[], signal?: AbortSignal, optimized = false) => {
       if (files.length === 0) return false;
       const target = destination ?? (await ensureDefaultGroup());
 
@@ -157,7 +157,7 @@ function Dashboard() {
       let addedCount = 0;
       for (const file of files) {
         try {
-          const processed = await processIncomingImage(file, settings.maxImageDimension);
+          const processed = await processIncomingImage(file, settings.maxImageDimension, optimized);
           const item: ClipItem = {
             id: crypto.randomUUID(),
             groupId: target.id,
@@ -563,7 +563,8 @@ function Dashboard() {
         <Suspense fallback={<p role="status" className="fixed bottom-4 left-4">受信を準備中…</p>}>
           <MobileReceiveModal
             destination={destination?.name ?? 'Inbox'}
-            onSave={(file, signal) => handleAddFiles([file], signal)}
+            maxImageDimension={settings.maxImageDimension}
+            onSave={(file, signal, optimized) => handleAddFiles([file], signal, optimized)}
             onClose={() => setIsReceiving(false)}
           />
         </Suspense>

@@ -1,27 +1,43 @@
 import { useEffect, useRef, useState } from 'react';
 import { Peer, type DataConnection } from 'peerjs';
+import { listenForSession } from '../utils/p2pTransfer';
 
 const CONNECT_TIMEOUT = 25_000;
+const messages = {
+  offline: 'インターネット接続を確認してから再接続してください。',
+  signaling: '接続サービスに接続できません。ネットワークを確認し、少し待って再接続してください。',
+  target: '接続先が見つかりません。PCで受信画面を開き、QRコードを読み直してください。',
+  direct: 'PCと直接通信できません。PCの受信画面を開いたまま、両端末のネットワークを確認してください。',
+  unsupported: 'HTTPSで開き、WebRTC対応のブラウザをご利用ください。',
+  lost: 'PCとの接続が切れました。',
+};
+type Reason = keyof typeof messages | 'finished';
 
 export function useTransferPeer(target: string | null, onIncoming?: (conn: DataConnection) => void) {
   const [attempt, setAttempt] = useState(0);
   const [peerId, setPeerId] = useState('');
   const [connection, setConnection] = useState<DataConnection | null>(null);
-  const [error, setError] = useState('');
+  const [reason, setReason] = useState<Reason>();
+  const [maxDimension, setMaxDimension] = useState<number>();
   // 保存先や設定の更新で通信を張り直さない。
   const incoming = useRef(onIncoming);
   useEffect(() => { incoming.current = onIncoming; }, [onIncoming]);
 
   useEffect(() => {
-    setError('');
+    setReason(undefined);
+    setMaxDimension(undefined);
     setConnection(null);
     setPeerId('');
-    if (!window.isSecureContext || !window.RTCPeerConnection) {
-      setError('HTTPSで開き、WebRTC対応のブラウザをご利用ください。');
+    if (!window.isSecureContext || !window.RTCPeerConnection || !crypto.randomUUID) {
+      setReason('unsupported');
       return;
     }
     if (target !== null && !/^[a-zA-Z0-9]+(?:[-_ ][a-zA-Z0-9]+)*$/.test(target)) {
-      setError('接続先が無効です。PCのQRコードを読み直してください。');
+      setReason('target');
+      return;
+    }
+    if (!navigator.onLine) {
+      setReason('offline');
       return;
     }
 
@@ -31,24 +47,31 @@ export function useTransferPeer(target: string | null, onIncoming?: (conn: DataC
       // PeerJS 既定の TURN による画像の中継は使わない。
       config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] },
     });
-    let timer = window.setTimeout(fail, CONNECT_TIMEOUT);
+    let timer = window.setTimeout(signalFailed, CONNECT_TIMEOUT);
 
     function dispose() {
       stopped = true;
       clearTimeout(timer);
-      window.removeEventListener('pagehide', fail);
+      window.removeEventListener('pagehide', signalFailed);
       peer.destroy();
     }
-    function fail() {
+    function stop(reason: Reason) {
       if (stopped) return;
       dispose();
       setConnection(null);
       setPeerId('');
-      setError('接続できませんでした。ネットワークとPCの受信画面を確認してください。');
+      setReason(reason);
+    }
+    function signalFailed() {
+      stop(active?.open ? 'lost' : navigator.onLine ? 'signaling' : 'offline');
     }
 
     function attach(conn: DataConnection) {
       active = conn;
+      let opened = false;
+      if (target !== null) {
+        listenForSession(conn, setMaxDimension, () => stop('finished'));
+      }
       clearTimeout(timer);
       timer = window.setTimeout(release, CONNECT_TIMEOUT);
 
@@ -58,7 +81,7 @@ export function useTransferPeer(target: string | null, onIncoming?: (conn: DataC
         active = undefined;
         conn.close();
         setConnection(null);
-        if (target !== null) fail();
+        if (target !== null) stop(opened ? 'lost' : navigator.onLine ? 'direct' : 'offline');
       }
       conn.once('close', release);
       conn.once('error', release);
@@ -71,6 +94,7 @@ export function useTransferPeer(target: string | null, onIncoming?: (conn: DataC
       conn.once('open', () => {
         if (stopped || active !== conn) return;
         clearTimeout(timer);
+        opened = true;
         if (target === null) incoming.current?.(conn);
         setConnection(conn);
       });
@@ -81,10 +105,18 @@ export function useTransferPeer(target: string | null, onIncoming?: (conn: DataC
       clearTimeout(timer);
       setPeerId(id);
       if (target !== null) {
-        attach(peer.connect(target, { serialization: 'raw', reliable: true }));
+        try {
+          attach(peer.connect(target, {
+            serialization: 'raw', reliable: true, metadata: { clipTrayVersion: 2 },
+          }));
+        } catch {
+          stop('direct');
+        }
       }
     });
     peer.on('connection', (conn) => {
+      // PeerJSはopen前に破棄した接続でcloseイベントを発行しない。
+      if (active && !active.open && !active.peerConnection) active = undefined;
       if (stopped || target !== null || active || conn.serialization !== 'raw' || !conn.reliable) {
         conn.close();
         return;
@@ -93,14 +125,21 @@ export function useTransferPeer(target: string | null, onIncoming?: (conn: DataC
     });
     peer.on('call', (call) => call.close());
     peer.on('error', (err) => {
-      if (err.type === 'webrtc' && active?.open) return;
-      fail();
+      if (err.type === 'browser-incompatible') return stop('unsupported');
+      if (err.type === 'peer-unavailable') return stop('target');
+      if (err.type === 'webrtc') {
+        if (target !== null && !active?.open) stop('direct');
+        return;
+      }
+      signalFailed();
     });
-    peer.on('disconnected', fail);
-    peer.on('close', fail);
-    window.addEventListener('pagehide', fail);
+    peer.on('disconnected', signalFailed);
+    peer.on('close', signalFailed);
+    window.addEventListener('pagehide', signalFailed);
     return dispose;
   }, [attempt, target]);
 
-  return { peerId, connection, error, retry: () => setAttempt((n) => n + 1) };
+  const error = reason === 'lost' && target === null ? 'スマホとの接続が切れました。' :
+    reason && reason !== 'finished' ? messages[reason] : '';
+  return { peerId, connection, reason, error, maxDimension, retry: () => setAttempt((n) => n + 1) };
 }
