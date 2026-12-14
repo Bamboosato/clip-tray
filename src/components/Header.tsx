@@ -7,6 +7,7 @@ import {
   Plus,
   Search,
   Settings,
+  Smartphone,
   Trash2,
   X,
 } from 'lucide-react';
@@ -18,6 +19,7 @@ interface HeaderProps {
   gridSize: AppSettings['gridSize'];
   onGridSizeChange: (size: AppSettings['gridSize']) => void;
   onFilesSelected: (files: File[]) => void;
+  onOpenReceiver: () => void;
   onOpenSettings: () => void;
   onClearUnpinned: () => void;
   unpinnedCountInView: number;
@@ -32,6 +34,7 @@ export function Header({
   gridSize,
   onGridSizeChange,
   onFilesSelected,
+  onOpenReceiver,
   onOpenSettings,
   onClearUnpinned,
   unpinnedCountInView,
@@ -67,7 +70,7 @@ export function Header({
         </div>
 
         {/* 検索バー */}
-        <div className="relative order-3 w-full flex-1 sm:order-2 sm:max-w-md">
+        <div className="relative order-3 w-full lg:order-2 lg:max-w-md lg:flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             type="search"
@@ -90,7 +93,7 @@ export function Header({
         </div>
 
         {/* 右側アクション群 */}
-        <div className="order-2 flex items-center gap-2 sm:order-3">
+        <div className="order-2 flex flex-wrap items-center gap-1.5 lg:order-3">
           <input
             ref={fileInputRef}
             type="file"
@@ -108,6 +111,18 @@ export function Header({
           >
             <Plus className="h-4 w-4" />
             <span>画像を追加</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenReceiver}
+            title="スマホから受信"
+            aria-label="スマホから受信"
+            aria-haspopup="dialog"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/80 p-2 text-sm font-medium text-slate-200 transition hover:border-indigo-500/50 hover:bg-indigo-500/15 xl:px-3 xl:py-1.5"
+          >
+            <Smartphone className="h-4 w-4 text-indigo-300" />
+            <span className="hidden xl:inline">スマホから受信</span>
           </button>
 
           {/* グリッドサイズ切替 */}
