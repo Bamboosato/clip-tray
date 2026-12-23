@@ -42,8 +42,8 @@ const DIMENSION_OPTIONS: Array<{ label: string; value: number }> = [
 ];
 
 const OCR_LANGUAGE_OPTIONS: Array<{ label: string; value: OcrLanguage; desc: string }> = [
-  { label: '日本語 + 英語（標準）', value: 'jpn+eng', desc: '日本語UI・エラー文・英数字を混在認識' },
-  { label: '英語のみ（高速・軽量）', value: 'eng', desc: '英数字コードや英語画面向け' },
+  { label: '日本語 + 英語（標準）', value: 'jpn+eng', desc: 'UI・Web・IDE・エラー文の日本語と英数字を高精度認識' },
+  { label: '英語のみ', value: 'eng', desc: '英数字コード・英語ログ専用（日本語の誤混入を防止）' },
 ];
 
 export function SettingsModal({
@@ -183,7 +183,7 @@ export function SettingsModal({
             <h3>画像内文字抽出（OCR）</h3>
           </div>
           <p className="text-xs leading-relaxed text-slate-400">
-            処理はすべてブラウザ内（Web Worker / WASM）で完結し、画像が外部サーバーに送信されることはありません。通常の文字に加えて 1D/2D バーコード（JAN / EAN / Code 128 等）および QR コードも自動でデコードします。初回のみ言語データをブラウザ内に自動キャッシュします。
+            処理はすべてブラウザ内（Web Worker / PP-OCRv6・ONNX Runtime Web: WebGPU / WASM）で完結し、画像が外部サーバーに送信されることはありません。通常の文字に加えて 1D/2D バーコード（JAN / EAN / Code 128 等）および QR コードも自動でデコードします。初回のみモデルデータをブラウザ内に自動キャッシュします。
           </p>
 
           <div className="grid grid-cols-2 gap-2">

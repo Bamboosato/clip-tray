@@ -1,5 +1,6 @@
-import type { LoggerMessage, PSM, Worker } from 'tesseract.js';
 import { detectBarcodesFromImage, type DetectedBarcodeResult } from './barcodeDecoder';
+import { computePaddleInputScale, maskBarcodesWithLocalBg } from './ocrPreprocess';
+import type { PaddleWorkerRequest, PaddleWorkerResponse } from './paddleOcr.worker';
 import type { OcrLanguage } from '../types';
 
 export interface OcrProgress {
@@ -22,14 +23,8 @@ export interface OcrEngine {
 }
 
 const IDLE_TERMINATE_MS = 30_000;
-const OCR_UPSCALE_THRESHOLD = 800;
-const OCR_UPSCALE_TARGET = 1600;
-const OCR_MAX_DIMENSION = 2000;
-const DARK_MODE_BORDER_LUMA_THRESHOLD = 115;
-const CONTRAST_FACTOR = 1.25;
-const INK_LUMA_THRESHOLD = 200;
 const PURE_BARCODE_AREA_RATIO = 0.4;
-const MIN_REMAINING_INK_RATIO = 0.008;
+const MIN_REMAINING_CONTENT_RATIO = 0.008;
 
 const LINEAR_BARCODE_FORMATS = new Set([
   'ean_13',
@@ -44,24 +39,6 @@ const LINEAR_BARCODE_FORMATS = new Set([
   'itf_14',
   'isbn',
 ]);
-
-const STATUS_LABELS: Record<string, string> = {
-  'detecting barcodes': 'バーコード解析中',
-  'loading tesseract core': 'エンジン読込中',
-  'initializing tesseract': '初期化中',
-  'loaded tesseract core': 'エンジン読込完了',
-  'loading language traineddata': '言語データ読込中',
-  'loading language traineddata (from cache)': '言語データ読込中',
-  'loaded language traineddata': '言語データ読込完了',
-  'initializing api': '初期化中',
-  'initialized api': '準備完了',
-  'recognizing text': '文字抽出中',
-};
-
-function mapStatusLabel(status: string): string {
-  const normalized = status.trim().toLowerCase();
-  return STATUS_LABELS[normalized] ?? '解析中';
-}
 
 function loadImageFromBlob(blob: Blob): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -79,118 +56,28 @@ function loadImageFromBlob(blob: Blob): Promise<HTMLImageElement> {
   });
 }
 
-function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
-  return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => {
-      if (blob) {
-        resolve(blob);
-      } else {
-        reject(new Error('OCR前処理画像の生成に失敗しました'));
-      }
-    }, 'image/png');
-  });
-}
-
-/**
- * 画像外周（上下左右の最大4px枠）の平均輝度からダークモード背景かどうかを判定する。
- * 全画素平均と異なり、白背景に黒バーが密集するバーコード画像で誤反転しない。
- */
-function detectDarkBackground(
-  data: Uint8ClampedArray,
-  width: number,
-  height: number
-): boolean {
-  const border = Math.min(4, Math.floor(width / 2), Math.floor(height / 2));
-  if (border <= 0) {
-    return false;
-  }
-
-  let lumaSum = 0;
-  let sampleCount = 0;
-
-  const samplePixel = (x: number, y: number) => {
-    const idx = (y * width + x) * 4;
-    lumaSum += 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
-    sampleCount += 1;
-  };
-
-  // 上端・下端
-  for (let y = 0; y < border; y++) {
-    for (let x = 0; x < width; x++) {
-      samplePixel(x, y);
-      samplePixel(x, height - 1 - y);
-    }
-  }
-
-  // 左端・右端（角の重複を除く）
-  for (let y = border; y < height - border; y++) {
-    for (let x = 0; x < border; x++) {
-      samplePixel(x, y);
-      samplePixel(width - 1 - x, y);
-    }
-  }
-
-  if (sampleCount === 0) return false;
-  return lumaSum / sampleCount < DARK_MODE_BORDER_LUMA_THRESHOLD;
-}
-
-/**
- * 検出済みバーコード領域を背景色で塗りつぶし、OCR が縦縞からゴミ文字を拾うのを防ぐ。
- * 1Dバーコードは左端・右端の補助数字（EAN-13の先頭桁等）および下部の目視用数字も含めてカバーする。
- */
-function maskDetectedBarcodes(
-  ctx: CanvasRenderingContext2D,
-  barcodes: DetectedBarcodeResult[],
-  scale: number,
-  fillColor: string
-): void {
-  if (barcodes.length === 0) return;
-
-  ctx.save();
-  ctx.fillStyle = fillColor;
-
-  for (const barcode of barcodes) {
-    const box = barcode.boundingBox;
-    if (box.width <= 0 || box.height <= 0) continue;
-
-    const isLinear = LINEAR_BARCODE_FORMATS.has(barcode.format);
-    const padLeft = isLinear ? box.width * 0.1 : Math.max(box.width, box.height) * 0.03;
-    const padRight = isLinear ? box.width * 0.1 : Math.max(box.width, box.height) * 0.03;
-    const padTop = isLinear ? box.height * 0.02 : Math.max(box.width, box.height) * 0.03;
-    const padBottom = isLinear
-      ? box.height * 0.24
-      : Math.max(box.width, box.height) * 0.03;
-
-    const x = Math.max(0, Math.floor((box.x - padLeft) * scale));
-    const y = Math.max(0, Math.floor((box.y - padTop) * scale));
-    const right = Math.ceil((box.x + box.width + padRight) * scale);
-    const bottom = Math.ceil((box.y + box.height + padBottom) * scale);
-
-    ctx.fillRect(x, y, Math.max(1, right - x), Math.max(1, bottom - y));
-  }
-
-  ctx.restore();
-}
-
-interface PreprocessedOcrInput {
-  blob: Blob | null;
+interface PreprocessedPaddleInput {
   skipOcr: boolean;
+  width: number;
+  height: number;
+  rgbaBuffer: ArrayBuffer | null;
+  borderColor: [number, number, number];
 }
 
 /**
- * スクリーンショット（ダークモードUIや小さめのUI文字・バーコード混在画像）向けに
- * 1) 適正解像度へのスケーリング
- * 2) 白背景でのアルファ合成（透明PNGの黒判定防止）
- * 3) 外周輝度ベースのダークモード判定
- * 4) 検出済みバーコード領域のマスクと純粋バーコード画像の高速スキップ判定
- * 5) 暗背景反転＋ソフトコントラスト強調グレースケール化
- * を施す。
+ * PP-OCRv6_small（自然色RGB入力）向けに
+ * 1) スマート解像度スケーリング（小画像は最大 2.25x 拡大、フルHD/スマホ縦長は等倍維持）
+ * 2) 白背景でのアルファ合成（透明PNGの黒化防止）
+ * 3) 外周背景色推定＆バーコード領域の局所背景色マスク
+ * 4) 純粋バーコード画像の高速スキップ判定
+ * 5) Transferable RGBA バッファ抽出（PNG再エンコード不要）
+ * を行う。
  */
-async function preprocessImageForOcr(
+function preprocessImageForPaddle(
   img: HTMLImageElement,
   barcodes: DetectedBarcodeResult[],
   barcodeAreaRatio: number
-): Promise<PreprocessedOcrInput> {
+): PreprocessedPaddleInput {
   const srcWidth = img.naturalWidth || img.width;
   const srcHeight = img.naturalHeight || img.height;
 
@@ -198,14 +85,7 @@ async function preprocessImageForOcr(
     throw new Error('画像サイズが不正です');
   }
 
-  const maxSide = Math.max(srcWidth, srcHeight);
-  let scale = 1;
-  if (maxSide < OCR_UPSCALE_THRESHOLD) {
-    scale = Math.min(2, OCR_UPSCALE_TARGET / maxSide);
-  } else if (maxSide > OCR_MAX_DIMENSION) {
-    scale = OCR_MAX_DIMENSION / maxSide;
-  }
-
+  const scale = computePaddleInputScale(srcWidth, srcHeight);
   const width = Math.max(1, Math.round(srcWidth * scale));
   const height = Math.max(1, Math.round(srcHeight * scale));
 
@@ -217,7 +97,6 @@ async function preprocessImageForOcr(
     throw new Error('Canvas 2D context の取得に失敗しました');
   }
 
-  // 透明PNGの透過部分が輝度0としてカウントされダークモード誤判定しないよう白で下塗り
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, width, height);
 
@@ -225,67 +104,38 @@ async function preprocessImageForOcr(
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(img, 0, 0, width, height);
 
-  const initialData = ctx.getImageData(0, 0, width, height);
-  const shouldInvert = detectDarkBackground(initialData.data, width, height);
-
-  if (barcodes.length > 0) {
-    const maskFill = shouldInvert ? '#000000' : '#ffffff';
-    maskDetectedBarcodes(ctx, barcodes, scale, maskFill);
-  }
-
   const imageData = ctx.getImageData(0, 0, width, height);
-  const data = imageData.data;
-  const pixelCount = width * height;
-  let inkPixels = 0;
+  const { borderColor, remainingContentRatio } = maskBarcodesWithLocalBg(
+    imageData.data,
+    width,
+    height,
+    barcodes,
+    scale,
+    LINEAR_BARCODE_FORMATS
+  );
 
-  // 暗背景反転 + コントラスト強調グレースケール（二値化せずアンチエイリアス情報を保持）
-  for (let i = 0; i < data.length; i += 4) {
-    let luma = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-    if (shouldInvert) {
-      luma = 255 - luma;
-    }
-    const enhanced = Math.min(
-      255,
-      Math.max(0, Math.round((luma - 128) * CONTRAST_FACTOR + 128))
-    );
-    if (enhanced < INK_LUMA_THRESHOLD) {
-      inkPixels += 1;
-    }
-    data[i] = enhanced;
-    data[i + 1] = enhanced;
-    data[i + 2] = enhanced;
-    data[i + 3] = 255;
-  }
-
-  const remainingInkRatio = pixelCount > 0 ? inkPixels / pixelCount : 0;
-
-  // バーコード専有率が高い、またはマスク後に文字らしい画素がほぼ残らない場合は OCR をスキップ
+  // バーコード専有率が高い、またはマスク後に文字らしい非背景画素がほぼ残らない場合は OCR をスキップ
   if (
     barcodes.length > 0 &&
-    (barcodeAreaRatio >= PURE_BARCODE_AREA_RATIO || remainingInkRatio < MIN_REMAINING_INK_RATIO)
+    (barcodeAreaRatio >= PURE_BARCODE_AREA_RATIO ||
+      remainingContentRatio < MIN_REMAINING_CONTENT_RATIO)
   ) {
-    return { blob: null, skipOcr: true };
+    return {
+      skipOcr: true,
+      width,
+      height,
+      rgbaBuffer: null,
+      borderColor,
+    };
   }
 
-  ctx.putImageData(imageData, 0, 0);
-  const blob = await canvasToPngBlob(canvas);
-  return { blob, skipOcr: false };
-}
-
-/**
- * Tesseract が出力した日本語テキスト間の余分な半角スペース・タブを整形する（改行は維持）
- */
-function normalizeOcrText(raw: string, language: OcrLanguage): string {
-  let text = raw.replace(/\r\n/g, '\n');
-
-  if (language === 'jpn+eng') {
-    const jpChar = '[\\u3000-\\u303F\\u3040-\\u309F\\u30A0-\\u30FF\\u4E00-\\u9FFF\\uFF01-\\uFF60]';
-    const betweenJpSpaces = new RegExp(`(${jpChar})[ \\t]+(?=${jpChar})`, 'g');
-    // 2回適用して "あ い う" のような重複ペアを確実に除去
-    text = text.replace(betweenJpSpaces, '$1').replace(betweenJpSpaces, '$1');
-  }
-
-  return text.replace(/\n{3,}/g, '\n\n').trim();
+  return {
+    skipOcr: false,
+    width,
+    height,
+    rgbaBuffer: imageData.data.buffer,
+    borderColor,
+  };
 }
 
 /**
@@ -353,12 +203,17 @@ function mergeBarcodeAndOcrText(barcodeValues: string[], ocrText: string): strin
   return `${barcodeValues.join('\n')}\n${cleanOcr}`;
 }
 
-export class TesseractOcrEngine implements OcrEngine {
+interface PendingJob {
+  resolve: (text: string) => void;
+  reject: (err: Error) => void;
+  onProgress?: (progress: OcrProgress) => void;
+}
+
+export class PaddleOcrEngine implements OcrEngine {
   private worker: Worker | null = null;
-  private psmEnum: typeof PSM | null = null;
-  private activeLanguage: OcrLanguage | null = null;
   private idleTimer: number | null = null;
-  private currentProgressHandler: ((progress: OcrProgress) => void) | undefined;
+  private nextJobId = 1;
+  private pendingJobs = new Map<number, PendingJob>();
 
   private clearIdleTimer(): void {
     if (this.idleTimer !== null) {
@@ -374,48 +229,51 @@ export class TesseractOcrEngine implements OcrEngine {
     }, IDLE_TERMINATE_MS);
   }
 
-  private async ensureWorker(language: OcrLanguage): Promise<Worker> {
-    if (this.worker && this.activeLanguage === language) {
+  private rejectAllPending(err: Error): void {
+    for (const job of this.pendingJobs.values()) {
+      job.reject(err);
+    }
+    this.pendingJobs.clear();
+  }
+
+  private ensureWorker(): Worker {
+    if (this.worker) {
       return this.worker;
     }
 
-    if (this.worker) {
-      await this.dispose();
-    }
-
-    this.currentProgressHandler?.({
-      status: 'loading tesseract core',
-      progress: 0,
-      label: 'エンジン読込中',
+    const worker = new Worker(new URL('./paddleOcr.worker.ts', import.meta.url), {
+      type: 'module',
     });
 
-    const { createWorker, PSM: LoadedPSM } = await import('tesseract.js');
-    this.psmEnum = LoadedPSM;
+    worker.onmessage = (event: MessageEvent<PaddleWorkerResponse>) => {
+      const msg = event.data;
+      const pending = this.pendingJobs.get(msg.id);
+      if (!pending) return;
 
-    let rejectInit: ((err: unknown) => void) | null = null;
-    const initErrorPromise = new Promise<never>((_resolve, reject) => {
-      rejectInit = reject;
-    });
-
-    const workerPromise = createWorker(language, 1, {
-      logger: (msg: LoggerMessage) => {
-        this.currentProgressHandler?.({
+      if (msg.type === 'progress') {
+        pending.onProgress?.({
           status: msg.status,
-          progress: typeof msg.progress === 'number' ? msg.progress : 0,
-          label: mapStatusLabel(msg.status),
+          progress: msg.progress,
+          label: msg.label,
         });
-      },
-      errorHandler: (err: unknown) => {
-        if (rejectInit) {
-          rejectInit(err instanceof Error ? err : new Error(String(err)));
-        }
-      },
-    });
+        return;
+      }
 
-    const worker = await Promise.race([workerPromise, initErrorPromise]);
-    rejectInit = null;
+      this.pendingJobs.delete(msg.id);
+      if (msg.type === 'result') {
+        pending.resolve(msg.text);
+      } else {
+        pending.reject(new Error(msg.message));
+      }
+    };
+
+    worker.onerror = (event) => {
+      const error = new Error(event.message || 'OCR Worker の実行中にエラーが発生しました');
+      this.rejectAllPending(error);
+      void this.dispose();
+    };
+
     this.worker = worker;
-    this.activeLanguage = language;
     return worker;
   }
 
@@ -425,12 +283,11 @@ export class TesseractOcrEngine implements OcrEngine {
     onProgress?: (progress: OcrProgress) => void
   ): Promise<OcrResult> {
     this.clearIdleTimer();
-    this.currentProgressHandler = onProgress;
 
     try {
       onProgress?.({
         status: 'detecting barcodes',
-        progress: 0.05,
+        progress: 0.03,
         label: 'バーコード解析中',
       });
 
@@ -454,46 +311,43 @@ export class TesseractOcrEngine implements OcrEngine {
 
       onProgress?.({
         status: 'preprocessing',
-        progress: 0.1,
+        progress: 0.06,
         label: '画像前処理中',
       });
 
-      const preprocessed = await preprocessImageForOcr(img, barcodes, barcodeAreaRatio);
+      const preprocessed = preprocessImageForPaddle(img, barcodes, barcodeAreaRatio);
 
-      // バーコード単体画像なら Tesseract を呼ばず正確なデコード値を即返却
-      if (preprocessed.skipOcr || !preprocessed.blob) {
+      // バーコード単体画像なら推論エンジンを呼ばず正確なデコード値を即返却
+      if (preprocessed.skipOcr || !preprocessed.rgbaBuffer) {
         if (this.worker) {
           this.scheduleIdleDispose();
         }
         return { text: barcodeValues.join('\n') };
       }
 
-      const worker = await this.ensureWorker(language);
-      const result = await worker.recognize(preprocessed.blob);
-      let ocrText = normalizeOcrText(result.data.text ?? '', language);
+      const worker = this.ensureWorker();
+      const jobId = this.nextJobId++;
+      const rgbaBuffer = preprocessed.rgbaBuffer;
 
-      // バーコード未検出かつ通常モードで空文字の場合、疎なテキスト向け PSM.SPARSE_TEXT で再試行
-      if (barcodes.length === 0 && !ocrText && this.psmEnum) {
-        try {
-          await worker.setParameters({
-            tessedit_pageseg_mode: this.psmEnum.SPARSE_TEXT,
-          });
-          const sparseResult = await worker.recognize(preprocessed.blob);
-          ocrText = normalizeOcrText(sparseResult.data.text ?? '', language);
-        } finally {
-          await worker.setParameters({
-            tessedit_pageseg_mode: this.psmEnum.AUTO,
-          });
-        }
-      }
+      const ocrText = await new Promise<string>((resolve, reject) => {
+        this.pendingJobs.set(jobId, { resolve, reject, onProgress });
+        const request: PaddleWorkerRequest = {
+          type: 'recognize',
+          id: jobId,
+          width: preprocessed.width,
+          height: preprocessed.height,
+          rgbaBuffer,
+          borderColor: preprocessed.borderColor,
+          language,
+        };
+        worker.postMessage(request, [rgbaBuffer]);
+      });
 
       this.scheduleIdleDispose();
       return { text: mergeBarcodeAndOcrText(barcodeValues, ocrText) };
     } catch (err) {
       await this.dispose();
       throw err;
-    } finally {
-      this.currentProgressHandler = undefined;
     }
   }
 
@@ -501,10 +355,14 @@ export class TesseractOcrEngine implements OcrEngine {
     this.clearIdleTimer();
     const workerToClose = this.worker;
     this.worker = null;
-    this.activeLanguage = null;
+    if (this.pendingJobs.size > 0) {
+      this.rejectAllPending(new Error('OCR処理がキャンセルされました'));
+    }
     if (workerToClose) {
       try {
-        await workerToClose.terminate();
+        const disposeMsg: PaddleWorkerRequest = { type: 'dispose' };
+        workerToClose.postMessage(disposeMsg);
+        workerToClose.terminate();
       } catch {
         // Ignore termination errors
       }
@@ -512,4 +370,4 @@ export class TesseractOcrEngine implements OcrEngine {
   }
 }
 
-export const ocrEngine: OcrEngine = new TesseractOcrEngine();
+export const ocrEngine: OcrEngine = new PaddleOcrEngine();
