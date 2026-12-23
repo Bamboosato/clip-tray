@@ -4,6 +4,12 @@ import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
+  optimizeDeps: {
+    exclude: ['onnxruntime-web'],
+  },
+  worker: {
+    format: 'es',
+  },
   plugins: [
     react(),
     tailwindcss(),
@@ -43,17 +49,17 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,wasm}'],
+        globIgnores: ['**/ort-wasm-*.wasm'],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         cleanupOutdatedCaches: true,
         runtimeCaching: [
           {
-            urlPattern:
-              /^https:\/\/cdn\.jsdelivr\.net\/npm\/(?:tesseract\.js(?:-core)?@|@tesseract\.js-data\/).*/i,
+            urlPattern: /\/assets\/ort-wasm-.*\.(?:wasm|mjs)$/i,
             handler: 'CacheFirst',
             options: {
-              cacheName: 'tesseract-jsdelivr-cache',
+              cacheName: 'onnxruntime-wasm-cache',
               expiration: {
-                maxEntries: 30,
+                maxEntries: 10,
                 maxAgeSeconds: 60 * 60 * 24 * 365,
               },
               cacheableResponse: {
@@ -62,12 +68,13 @@ export default defineConfig({
             },
           },
           {
-            urlPattern: /^https:\/\/tessdata\.projectnaptha\.com\/.*/i,
+            urlPattern:
+              /^https:\/\/paddle-model-ecology\.bj\.bcebos\.com\/paddlex\/official_inference_model\/.*/i,
             handler: 'CacheFirst',
             options: {
-              cacheName: 'tesseract-naptha-cache',
+              cacheName: 'paddleocr-model-cache',
               expiration: {
-                maxEntries: 20,
+                maxEntries: 10,
                 maxAgeSeconds: 60 * 60 * 24 * 365,
               },
               cacheableResponse: {

@@ -12,6 +12,8 @@ export interface ActiveOcrJob {
 interface QueuedOcrTask {
   clipId: string;
   silent: boolean;
+  sourceBlob?: Blob;
+  version: number;
 }
 
 interface UseOcrQueueOptions {
@@ -21,6 +23,7 @@ interface UseOcrQueueOptions {
 
 export function useOcrQueue({ language, onNotify }: UseOcrQueueOptions) {
   const queueRef = useRef<QueuedOcrTask[]>([]);
+  const versionByClipRef = useRef<Map<string, number>>(new Map());
   const isProcessingRef = useRef(false);
   const activeClipIdRef = useRef<string | null>(null);
   const languageRef = useRef(language);
@@ -45,6 +48,7 @@ export function useOcrQueue({ language, onNotify }: UseOcrQueueOptions) {
     return () => {
       isMountedRef.current = false;
       queueRef.current = [];
+      versionByClipRef.current.clear();
       void ocrEngine.dispose();
     };
   }, []);
@@ -52,6 +56,13 @@ export function useOcrQueue({ language, onNotify }: UseOcrQueueOptions) {
   const syncCounts = useCallback(() => {
     if (!isMountedRef.current) return;
     setQueuedCount(queueRef.current.length);
+  }, []);
+
+  const cleanupVersionIfIdle = useCallback((clipId: string) => {
+    const stillQueued = queueRef.current.some((t) => t.clipId === clipId);
+    if (!stillQueued && activeClipIdRef.current !== clipId) {
+      versionByClipRef.current.delete(clipId);
+    }
   }, []);
 
   const processNext = useCallback(async () => {
@@ -64,11 +75,18 @@ export function useOcrQueue({ language, onNotify }: UseOcrQueueOptions) {
         syncCounts();
         if (!nextTask) continue;
 
-        const { clipId, silent } = nextTask;
+        const { clipId, silent, version } = nextTask;
+        const inputBlobSource = nextTask.sourceBlob;
+        // 大きな元画像参照を即座に解放する
+        nextTask.sourceBlob = undefined;
+
         const clip = await db.clips.get(clipId);
-        if (!clip) {
+        if (!clip || (versionByClipRef.current.get(clipId) ?? 0) !== version) {
+          cleanupVersionIfIdle(clipId);
           continue;
         }
+
+        const inputBlob = inputBlobSource ?? clip.imageBlob;
 
         activeClipIdRef.current = clipId;
         if (isMountedRef.current) {
@@ -86,10 +104,11 @@ export function useOcrQueue({ language, onNotify }: UseOcrQueueOptions) {
 
         try {
           const result = await ocrEngine.recognize(
-            clip.imageBlob,
+            inputBlob,
             languageRef.current,
             (prog) => {
               if (!isMountedRef.current) return;
+              if ((versionByClipRef.current.get(clipId) ?? 0) !== version) return;
               setActiveJob({
                 clipId,
                 progress: prog.progress,
@@ -98,38 +117,45 @@ export function useOcrQueue({ language, onNotify }: UseOcrQueueOptions) {
             }
           );
 
-          // 処理完了時点で対象クリップがまだ削除されていないか確認
-          const stillExists = await db.clips.get(clipId);
-          if (stillExists) {
-            await updateClipOcr(clipId, {
-              ocrText: result.text,
-              ocrStatus: 'done',
-              ocrError: undefined,
-            });
-          }
+          const isCurrentVersion = (versionByClipRef.current.get(clipId) ?? 0) === version;
+          // 処理完了時点で対象クリップが最新バージョンかつ未削除か確認
+          if (isCurrentVersion) {
+            const stillExists = await db.clips.get(clipId);
+            if (stillExists && (versionByClipRef.current.get(clipId) ?? 0) === version) {
+              await updateClipOcr(clipId, {
+                ocrText: result.text,
+                ocrStatus: 'done',
+                ocrError: undefined,
+              });
+            }
 
-          if (!silent && isMountedRef.current) {
-            if (result.text) {
-              onNotifyRef.current('画像から文字を抽出しました', 'success');
-            } else {
-              onNotifyRef.current('画像から文字は検出されませんでした', 'info');
+            if (!silent && isMountedRef.current && stillExists) {
+              if (result.text) {
+                onNotifyRef.current('画像から文字を抽出しました', 'success');
+              } else {
+                onNotifyRef.current('画像から文字は検出されませんでした', 'info');
+              }
             }
           }
         } catch (err) {
-          const message =
-            err instanceof Error ? err.message : 'OCR処理中にエラーが発生しました';
-          const stillExists = await db.clips.get(clipId);
-          if (stillExists) {
-            await updateClipOcr(clipId, {
-              ocrStatus: 'error',
-              ocrError: message,
-            });
-          }
-          if (!silent && isMountedRef.current) {
-            onNotifyRef.current(`文字抽出に失敗しました: ${message}`, 'error');
+          const isCurrentVersion = (versionByClipRef.current.get(clipId) ?? 0) === version;
+          if (isCurrentVersion) {
+            const message =
+              err instanceof Error ? err.message : 'OCR処理中にエラーが発生しました';
+            const stillExists = await db.clips.get(clipId);
+            if (stillExists && (versionByClipRef.current.get(clipId) ?? 0) === version) {
+              await updateClipOcr(clipId, {
+                ocrStatus: 'error',
+                ocrError: message,
+              });
+            }
+            if (!silent && isMountedRef.current && stillExists) {
+              onNotifyRef.current(`文字抽出に失敗しました: ${message}`, 'error');
+            }
           }
         } finally {
           activeClipIdRef.current = null;
+          cleanupVersionIfIdle(clipId);
           if (isMountedRef.current) {
             setActiveJob(null);
           }
@@ -143,30 +169,37 @@ export function useOcrQueue({ language, onNotify }: UseOcrQueueOptions) {
         syncCounts();
       }
     }
-  }, [syncCounts]);
+  }, [cleanupVersionIfIdle, syncCounts]);
 
   const enqueueClip = useCallback(
     (
       clipId: string,
-      options: { priority?: 'high' | 'normal'; silent?: boolean } = {}
+      options: { priority?: 'high' | 'normal'; silent?: boolean; sourceBlob?: Blob } = {}
     ) => {
-      const { priority = 'normal', silent = false } = options;
+      const { priority = 'normal', silent = false, sourceBlob } = options;
 
-      if (activeClipIdRef.current === clipId) {
+      // 実行中の同一クリップは、新画像 sourceBlob が渡された場合（上書き編集など）のみ再投入を許可
+      if (activeClipIdRef.current === clipId && !sourceBlob) {
         return;
       }
 
       const existingIdx = queueRef.current.findIndex((t) => t.clipId === clipId);
       if (existingIdx !== -1) {
+        const task = queueRef.current[existingIdx];
+        task.sourceBlob = sourceBlob ?? task.sourceBlob;
         if (priority === 'high' && existingIdx > 0) {
-          const [task] = queueRef.current.splice(existingIdx, 1);
+          queueRef.current.splice(existingIdx, 1);
           task.silent = silent;
           queueRef.current.unshift(task);
+        } else if (sourceBlob) {
+          task.silent = silent;
+          task.version = versionByClipRef.current.get(clipId) ?? task.version;
         }
         return;
       }
 
-      const task: QueuedOcrTask = { clipId, silent };
+      const version = versionByClipRef.current.get(clipId) ?? 0;
+      const task: QueuedOcrTask = { clipId, silent, sourceBlob, version };
       if (priority === 'high') {
         queueRef.current.unshift(task);
       } else {
@@ -188,6 +221,10 @@ export function useOcrQueue({ language, onNotify }: UseOcrQueueOptions) {
     (clipIds: string[]) => {
       if (clipIds.length === 0) return;
       const targetSet = new Set(clipIds);
+      for (const clipId of targetSet) {
+        const nextVersion = (versionByClipRef.current.get(clipId) ?? 0) + 1;
+        versionByClipRef.current.set(clipId, nextVersion);
+      }
       queueRef.current = queueRef.current.filter((t) => !targetSet.has(t.clipId));
       syncCounts();
     },

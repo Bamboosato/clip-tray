@@ -49,7 +49,7 @@ Windows および macOS のデスクトップブラウザで動作する、**ス
 ### 4. フロントエンド完結 OCR & バーコード／QRコード読み取り
 - **ハイブリッド自動解析:** 取り込み時にバックグラウンドの直列キューで自動解析（設定で手動のみにも切替可能）。
 - **バーコード／QRコード対応:** `barcode-detector`（ZXing-C++ WASM）により、JAN / EAN-13 / EAN-8 / UPC / Code 128 / Code 39 / ITF / QRコード等を余白補完付きで高精度デコード。バーコード領域をマスクして縦縞ノイズを抑えつつ周囲テキストと統合します。
-- **スクリーンショット向け OCR 前処理:** `tesseract.js`（日本語＋英語 `jpn+eng` / 英語のみ `eng`）を用い、暗背景（ダークモード）の自動輝度反転・コントラスト強調グレースケール・疎テキストフォールバック（`PSM.SPARSE_TEXT`）を実施。
+- **スクリーンショット向け高精度 OCR:** `PaddleOCR (PP-OCRv6_small / ONNX Runtime Web)` を専用 Web Worker（WebGPU 優先＋WASM SIMD フォールバック）で実行します。取り込み・編集時の自動OCRでは WebP 圧縮前の元画像から直接解析し、小画像のスマート拡大・周囲背景色余白補完・ボックス単位動的幅推論・読み順行結合を実施。英語のみモードでは ASCII ホワイトリストを適用します。
 - **閲覧・編集・検索:** ライトボックス内の OCR パネルで抽出結果の確認・手直し編集・テキストコピーができ、ヘッダー検索バーでメモと抽出テキストを横断検索（カード上に一致スニペット表示付き）できます。
 
 ### 5. 一時保存向けクリーンアップ & ストレージ管理
@@ -59,7 +59,7 @@ Windows および macOS のデスクトップブラウザで動作する、**ス
 
 ### 6. PWA（デスクトップアプリ化 & オフライン動作）
 - Chrome / Edge のインストールボタンや macOS Safari の「ファイル → Dock に追加」からスタンドアロンアプリ（`display: "standalone"`）として利用可能。
-- Service Worker によりアプリ本体およびバーコード解析用 WASM（`zxing_reader.wasm`）を事前キャッシュし、Tesseract 資産も初回実行後にランタイムキャッシュすることでオフライン利用に対応しています。
+- Service Worker によりアプリ本体およびバーコード解析用 WASM（`zxing_reader.wasm`）を事前キャッシュし、ONNX Runtime WASM や PaddleOCR モデル資産も初回実行後にキャッシュすることでオフライン利用に対応しています。
 - 新バージョン配信時は左下に更新通知バナーを表示し、任意のタイミングで安全に更新できます。
 
 ---
@@ -82,7 +82,7 @@ Windows および macOS のデスクトップブラウザで動作する、**ス
 - **スタイリング / アイコン:** Tailwind CSS v4 / `lucide-react`
 - **ローカル DB:** `dexie` + `dexie-react-hooks`（IndexedDB）
 - **スマホ転送:** `peerjs` + `qrcode.react`
-- **OCR / バーコード解析:** `tesseract.js` / `barcode-detector`（`zxing-wasm`）
+- **OCR / バーコード解析:** `paddleocr` + `onnxruntime-web`（`PP-OCRv6_small`） / `barcode-detector`（`zxing-wasm`）
 - **PWA:** `vite-plugin-pwa`（Workbox）
 
 ---
@@ -96,8 +96,8 @@ npm install
 # 開発サーバー起動
 npm run dev
 
-# スマホ転送プロトコルのテスト（Node.js 24）
-node --test tests/p2pTransfer.test.mjs
+# 単体テスト（Node.js 24）
+node --test tests/p2pTransfer.test.mjs tests/ocrPreprocess.test.mjs
 
 # 型チェック & 本番ビルド
 npm run build

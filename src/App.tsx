@@ -182,7 +182,7 @@ function Dashboard() {
           addedCount += 1;
 
           if (settings.autoOcr) {
-            enqueueClip(item.id, { priority: 'normal', silent: true });
+            enqueueClip(item.id, { priority: 'normal', silent: true, sourceBlob: file });
           }
         } catch (err) {
           if (signal?.aborted) return false;
@@ -364,7 +364,7 @@ function Dashboard() {
 
         await db.clips.add(newItem);
         if (settings.autoOcr) {
-          enqueueClip(newItem.id, { priority: 'normal', silent: true });
+          enqueueClip(newItem.id, { priority: 'normal', silent: true, sourceBlob: editedBlob });
         }
         notify('編集した画像を新規保存しました', 'success');
         return newItem;
@@ -402,7 +402,7 @@ function Dashboard() {
         ocrError: undefined,
       });
       if (settings.autoOcr) {
-        enqueueClip(clipId, { priority: 'normal', silent: true });
+        enqueueClip(clipId, { priority: 'normal', silent: true, sourceBlob: editedBlob });
       }
       notify('画像を上書き保存しました', 'success');
     },

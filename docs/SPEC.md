@@ -50,10 +50,10 @@
 * **グループ移動:** カード上のメニュー（またはドラッグ＆ドロップ）で別グループへ移動。
 * **メモ・検索:** 各画像に短いインラインメモ（検索対象）を付与・編集可能。ヘッダーの検索バーでリアルタイム絞り込み。
 * **画像内文字・バーコード抽出（OCR / Barcode）:**
-  * フロントエンド完結（`tesseract.js` Web Worker + `barcode-detector` / ZXing-C++ WASM + 直列キュー）で画像内テキスト・バーコード・QRコードを抽出し、外部サーバーへの送信は行わない。
-  * 貼り付け／ドロップ時のバックグラウンド自動抽出（デフォルト ON、設定で OFF 切替可）に加え、カード／ライトボックス上のボタンから手動抽出・再抽出が可能。
-  * **バーコード／QRコード自動デコード:** JAN / EAN-13 / EAN-8 / UPC / Code 128 / Code 39 / ITF / QRコード等を検出し、余白が切り詰められた画像向けに白いクワイエットゾーン（24px）を補完して高精度にデコードする。純粋なバーコード画像は OCR をスキップし高速・高精度に値のみを出力し、テキスト混在画像ではバーコード領域を背景色でマスクして縦縞ノイズの誤認識を防ぎつつ周囲テキストと重複除去して統合する。
-  * **スクリーンショット向け OCR 前処理:** 透過領域の白下塗り、外周（上下左右最大 4px）輝度ベースの暗背景判定による輝度反転（白背景バーコード等での誤反転防止）、コントラスト強調グレースケール化を実施。通常レイアウト解析で空文字だった場合は疎テキストモード（`PSM.SPARSE_TEXT`）でフォールバック認識を行う。
+  * フロントエンド完結（`paddleocr` + `onnxruntime-web` の `PP-OCRv6_small` 専用 Web Worker（WebGPU 優先＋WASM SIMD フォールバック） + `barcode-detector` / ZXing-C++ WASM + 直列キュー）で画像内テキスト・バーコード・QRコードを抽出し、外部サーバーへの送信は行わない。
+  * 貼り付け／ドロップ／編集保存時のバックグラウンド自動抽出（デフォルト ON、設定で OFF 切替可）では WebP 圧縮・縮小前の元画像 `Blob` をメモリ上で直接キューへ渡す。カード／ライトボックス上のボタンから手動抽出・再抽出が可能。
+  * **バーコード／QRコード自動デコード:** JAN / EAN-13 / EAN-8 / UPC / Code 128 / Code 39 / ITF / QRコード等を検出し、余白が切り詰められた画像向けに白いクワイエットゾーン（24px）を補完して高精度にデコードする。純粋なバーコード画像は OCR をスキップし高速・高精度に値のみを出力し、テキスト混在画像ではバーコード領域を各周囲の背景色でマスクして誤検出を防ぎつつ周囲テキストと重複除去して統合する。
+  * **スクリーンショット向け OCR 前処理・後処理:** 自然色 RGB 入力のままスマート解像度スケーリング（小画像・切り抜きは最大 2.25x 拡大、フルHD / スマホ縦長は等倍維持、超巨大画像は縮小）と外周背景色の余白パディング（24px）を実施。テキスト検出ボックスごとに動的幅で推論して高速化し、読み順（上から下・左から右）ソートと日本語／カラム間隔に応じた行結合を行う。設定から `jpn+eng`（標準）・`eng`（英語のみ・ASCII ホワイトリスト適用）を選択可能。
   * 抽出したテキストはライトボックス内で閲覧・手直し編集・ワンクリックコピーでき、ヘッダー検索バーの横断検索対象（一致スニペット表示付き）になる。
 * **ピン留め機能:** 重要な画像をピン留め（`isPinned: true`）し、一覧の上部に固定＆自動削除の対象外にする。
 * **ダウンロード / 削除:** 個別画像のローカル保存（`<a download>`）および個別削除。
@@ -70,7 +70,7 @@
 * **Web App Manifest & アイコン:** `vite-plugin-pwa` を用いて `display: "standalone"`、テーマカラー `#020617`、`start_url: "/"` の Manifest と各種アイコン（`192×192`, `512×512`, `maskable`, Apple Touch Icon `180×180`, SVG favicon）を提供。
 * **キャッシュ戦略（オフライン対応）:**
   * アプリ本体（HTML / JS / CSS / アイコン）およびバーコード解析 WASM（`zxing_reader.wasm`）は Workbox で事前キャッシュ（Precache）。
-  * `tesseract.js` が外部 CDN（`cdn.jsdelivr.net`, `tessdata.projectnaptha.com`）から取得するコア／言語データは `CacheFirst` のランタイムキャッシュで 1 度使用後にオフライン利用可能。
+  * `onnxruntime-web` の WASM/MJS（`/assets/ort-wasm-*`）および PaddleOCR 公式モデル（`paddle-model-ecology.bj.bcebos.com`）は `CacheFirst` のランタイムキャッシュ（＋Worker 内 CacheStorage）で初回取得後にオフライン利用可能。
 * **インストール & 更新 UX:** `registerType: 'prompt'` により更新通知バナー（`PwaUpdatePrompt`）から任意タイミングで再読み込み適用でき、`beforeinstallprompt` 対応環境ではヘッダー・設定モーダルからインストール可能。
 * **Vercel 設定:** `vercel.json` にて `/sw.js`, `/workbox-*.js`, `/manifest.webmanifest` に `Cache-Control: public, max-age=0, must-revalidate` を指定し、`.gitignore` を整備。
 
@@ -133,7 +133,9 @@ src/
 ├── utils/
 │   ├── imageProcessor.ts    # Canvasによるリサイズ・サムネイル生成・PNG変換(コピー用)
 │   ├── barcodeDecoder.ts    # barcode-detector (ZXing-C++ WASM) による1D/2Dバーコード・QRデコード
-│   ├── ocrEngine.ts         # 差し替え可能なOCRエンジン抽象化・Canvas前処理・Tesseract.js実装
+│   ├── ocrPreprocess.ts     # OCR前処理・tar展開・YAML辞書解析・行結合の純粋関数
+│   ├── paddleOcr.worker.ts  # PP-OCRv6 (ONNX Runtime Web) 専用Web Worker
+│   ├── ocrEngine.ts         # 差し替え可能なOCRエンジン抽象化・Canvas前処理・Worker制御
 │   ├── printClip.ts         # 独立iframeを用いた単体画像印刷・PDF出力ユーティリティ
 │   └── dateUtils.ts         # 相対時間（「2時間前」）や残り期限（「あと5日」）のフォーマット
 ├── components/

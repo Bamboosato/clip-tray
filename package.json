@@ -14,11 +14,12 @@
     "dexie": "^4.0.10",
     "dexie-react-hooks": "^1.1.7",
     "lucide-react": "^0.469.0",
+    "onnxruntime-web": "^1.31.1",
+    "paddleocr": "^1.2.1",
     "peerjs": "^1.5.5",
     "qrcode.react": "^4.2.0",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "tesseract.js": "^7.0.0"
+    "react-dom": "^18.3.1"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.0",
