@@ -254,6 +254,13 @@ function Dashboard() {
     [allClips, previewClipId]
   );
 
+  const isAnyModalOpen =
+    previewClip !== null ||
+    isSettingsOpen ||
+    isReceiving ||
+    groupToDelete !== null ||
+    isClearUnpinnedConfirmOpen;
+
   const unpinnedCountInView = useMemo(
     () =>
       allClips.filter((c) => {
@@ -474,6 +481,7 @@ function Dashboard() {
         showGroupBadge={activeTab === 'all' || activeTab === 'pinned'}
         searchQuery={searchQuery}
         activeOcrJob={activeJob}
+        isDropDisabled={isAnyModalOpen}
         onFilesDropped={(files) => void handleAddFiles(files)}
         onOpenPreview={(clip) => setPreviewClipId(clip.id)}
         onTogglePin={handleTogglePin}
