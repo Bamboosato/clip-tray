@@ -11,6 +11,7 @@ interface ImageGridProps {
   showGroupBadge: boolean;
   searchQuery: string;
   activeOcrJob: ActiveOcrJob | null;
+  isDropDisabled?: boolean;
   onFilesDropped: (files: File[]) => void;
   onOpenPreview: (clip: ClipItem) => void;
   onTogglePin: (clip: ClipItem) => Promise<void>;
@@ -28,6 +29,7 @@ export function ImageGrid({
   showGroupBadge,
   searchQuery,
   activeOcrJob,
+  isDropDisabled = false,
   onFilesDropped,
   onOpenPreview,
   onTogglePin,
@@ -50,6 +52,11 @@ export function ImageGrid({
 
   // ブラウザ画面全体への画像ファイルドラッグ＆ドロップを監視
   useEffect(() => {
+    if (isDropDisabled) {
+      setIsDraggingFileOver(false);
+      return;
+    }
+
     let dragCounter = 0;
 
     const hasFiles = (e: DragEvent): boolean => {
@@ -116,7 +123,7 @@ export function ImageGrid({
       window.removeEventListener('dragleave', handleDragLeave);
       window.removeEventListener('drop', handleDrop);
     };
-  }, [onFilesDropped, onNotify]);
+  }, [isDropDisabled, onFilesDropped, onNotify]);
 
   const groupMap = new Map(groups.map((g) => [g.id, g]));
 

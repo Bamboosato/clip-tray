@@ -91,6 +91,8 @@ export function LightboxModal({
   const titleId = useId();
   const fullImageUrl = useObjectUrl(clip?.imageBlob);
   const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [isPanning, setIsPanning] = useState(false);
   const [memoDraft, setMemoDraft] = useState('');
   const [ocrDraft, setOcrDraft] = useState('');
   const [isOcrPanelOpen, setIsOcrPanelOpen] = useState(false);
@@ -120,6 +122,15 @@ export function LightboxModal({
 
   const isEditingRef = useRef(isEditing);
   const isPrintingRef = useRef(false);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const previewImgRef = useRef<HTMLImageElement | null>(null);
+  const panDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+  } | null>(null);
   const loadedImageRef = useRef<HTMLImageElement | null>(null);
   const lastDrawToolRef = useRef<'rect' | 'ellipse' | 'arrow' | 'mosaic' | 'text'>('rect');
   const isTextInputActiveRef = useRef(false);
@@ -176,6 +187,9 @@ export function LightboxModal({
     isTextInputActiveRef.current = false;
     pendingTextRef.current = null;
     setZoom(1);
+    setPan({ x: 0, y: 0 });
+    panDragRef.current = null;
+    setIsPanning(false);
     setJustCopiedEdited(false);
     setIsEditing(true);
     setLiveAnnouncement('クイック編集モードを開始しました');
@@ -184,12 +198,52 @@ export function LightboxModal({
   const exitEditMode = useCallback(() => {
     resetEditState();
     setZoom(1);
+    setPan({ x: 0, y: 0 });
+    panDragRef.current = null;
+    setIsPanning(false);
     setLiveAnnouncement('編集モードを終了しました');
   }, [resetEditState]);
 
-  // クリップ切り替え時にズーム・パネル初期開閉状態・編集状態をリセット
+  const clampPan = useCallback((nextX: number, nextY: number, targetZoom: number) => {
+    if (targetZoom <= 1) {
+      return { x: 0, y: 0 };
+    }
+    const stage = stageRef.current;
+    const img = previewImgRef.current;
+    if (!stage || !img) {
+      return { x: nextX, y: nextY };
+    }
+    const stagePadding = 32;
+    const maxX = Math.max(
+      0,
+      (img.offsetWidth * targetZoom - Math.max(0, stage.clientWidth - stagePadding)) / 2
+    );
+    const maxY = Math.max(
+      0,
+      (img.offsetHeight * targetZoom - Math.max(0, stage.clientHeight - stagePadding)) / 2
+    );
+    return {
+      x: Math.min(maxX, Math.max(-maxX, nextX)),
+      y: Math.min(maxY, Math.max(-maxY, nextY)),
+    };
+  }, []);
+
+  useEffect(() => {
+    if (zoom <= 1) {
+      setPan({ x: 0, y: 0 });
+      panDragRef.current = null;
+      setIsPanning(false);
+      return;
+    }
+    setPan((prev) => clampPan(prev.x, prev.y, zoom));
+  }, [zoom, isOcrPanelOpen, clampPan]);
+
+  // クリップ切り替え時にズーム・パン・パネル初期開閉状態・編集状態をリセット
   useEffect(() => {
     setZoom(1);
+    setPan({ x: 0, y: 0 });
+    panDragRef.current = null;
+    setIsPanning(false);
     setJustCopiedText(false);
     resetEditState();
     setIsOcrPanelOpen(
@@ -714,6 +768,42 @@ export function LightboxModal({
     setZoom((prev) => Math.min(4, Math.max(0.25, Number((prev + delta).toFixed(2)))));
   };
 
+  const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (zoom <= 1 || e.button !== 0) return;
+    if ((e.target as HTMLElement).closest('button')) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    panDragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      originX: pan.x,
+      originY: pan.y,
+    };
+    setIsPanning(true);
+  };
+
+  const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = panDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const next = clampPan(
+      drag.originX + (e.clientX - drag.startX),
+      drag.originY + (e.clientY - drag.startY),
+      zoom
+    );
+    setPan(next);
+  };
+
+  const handleStagePointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = panDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    panDragRef.current = null;
+    setIsPanning(false);
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  };
+
   const isOcrRunning =
     clip?.ocrStatus === 'pending' || clip?.ocrStatus === 'processing';
   const currentProgress =
@@ -1020,8 +1110,17 @@ export function LightboxModal({
             ) : (
               /* 通常画像ビューア領域 */
               <div
+                ref={stageRef}
                 onWheel={handleWheel}
-                className="lightbox-stage-bg relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-auto p-4 select-none"
+                onPointerDown={handleStagePointerDown}
+                onPointerMove={handleStagePointerMove}
+                onPointerUp={handleStagePointerEnd}
+                onPointerCancel={handleStagePointerEnd}
+                className={`lightbox-stage-bg relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden p-4 select-none ${
+                  zoom > 1
+                    ? `touch-none ${isPanning ? 'cursor-grabbing' : 'cursor-grab'}`
+                    : ''
+                }`}
               >
                 {hasPrev && (
                   <button
@@ -1037,13 +1136,17 @@ export function LightboxModal({
 
                 {fullImageUrl ? (
                   <img
+                    ref={previewImgRef}
                     src={fullImageUrl}
                     alt={clip.memo || 'プレビュー画像'}
+                    draggable={false}
                     style={{
-                      transform: `scale(${zoom})`,
+                      transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
                       transformOrigin: 'center center',
                     }}
-                    className="block max-h-full max-w-full rounded-xs object-contain shadow-[0_12px_36px_rgba(0,0,0,0.65)] ring-1 ring-slate-400/30 transition-transform duration-100"
+                    className={`block max-h-full max-w-full rounded-xs object-contain shadow-[0_12px_36px_rgba(0,0,0,0.65)] ring-1 ring-slate-400/30 ${
+                      isPanning ? '' : 'transition-transform duration-100'
+                    }`}
                   />
                 ) : (
                   <div className="text-sm text-slate-500">読み込み中...</div>
